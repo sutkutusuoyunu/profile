@@ -59,7 +59,8 @@ input{width:100%;font:inherit;color:#fff;background:#1b1c1f;border:1px solid #4a
 <img id="avatar" alt="">
 <small id="email"></small>
 <label for="nick">Takma ad</label><input id="nick" maxlength="20">
-<label for="photo">Profil fotoğrafı (URL)</label><input id="photo" type="url" placeholder="https://">
+<label for="photo">Profil fotoğrafı</label><input id="photo" type="file" accept="image/*">
+<small>JPG/PNG, en fazla 5MB</small>
 <button id="save" disabled>Kaydet</button>
 <button id="logout">Çıkış</button>
 <p id="msg" role="status">Yükleniyor...</p>
@@ -102,6 +103,16 @@ const $ = id => document.getElementById(id);
 const show = url => { $('avatar').src = url || DEFAULT_AVATAR; };
 $('avatar').onerror = () => { if ($('avatar').src !== DEFAULT_AVATAR) show(); };
 
+async function upload(file) {
+  const form = new FormData();
+  form.append('file', file);
+  form.append('upload_preset', 'pictures');
+  const res = await fetch('https://api.cloudinary.com/v1_1/sa2ybt90/image/upload', { method: 'POST', body: form });
+  if (!res.ok) throw new Error('upload ' + res.status);
+  return (await res.json()).secure_url;
+}
+
+let photoURL = '';
 onAuthStateChanged(auth, async user => {
   if (!user) return location.replace('/login/');
   $('email').textContent = user.email || '';
@@ -110,20 +121,39 @@ onAuthStateChanged(auth, async user => {
     const data = (await getDoc(ref)).data();
     if (!data) { $('msg').textContent = 'Profil bulunamadı.'; return; }
     $('nick').value = data.nickname || '';
-    $('photo').value = data.photoURL || '';
-    show(data.photoURL);
+    photoURL = data.photoURL || '';
+    show(photoURL);
     $('msg').textContent = '';
     $('save').disabled = false;
   } catch (e) { console.warn(e); $('msg').textContent = 'Profil yüklenemedi.'; return; }
 
-  $('save').onclick = async () => {
-    const nickname = $('nick').value.trim(), photoURL = $('photo').value.trim();
-    if (nickname.length < 3) { $('msg').textContent = 'Takma ad en az 3 karakter olmalı.'; return; }
-    try {
-      await updateDoc(ref, { nickname, photoURL });
+  $('photo').onchange = () => {
+    const file = $('photo').files[0];
+    if (file && (!file.type.startsWith('image/') || file.size > 5 * 1024 * 1024)) {
+      $('photo').value = '';
+      $('msg').textContent = 'En fazla 5MB bir resim seç.';
       show(photoURL);
+      return;
+    }
+    $('msg').textContent = '';
+    show(file ? URL.createObjectURL(file) : photoURL);
+  };
+
+  $('save').onclick = async () => {
+    const nickname = $('nick').value.trim(), file = $('photo').files[0];
+    if (nickname.length < 3) { $('msg').textContent = 'Takma ad en az 3 karakter olmalı.'; return; }
+    $('save').disabled = true;
+    try {
+      const changes = { nickname };
+      if (file) {
+        $('msg').textContent = 'Yükleniyor...';
+        changes.photoURL = await upload(file);
+      }
+      await updateDoc(ref, changes);
+      if (file) { photoURL = changes.photoURL; $('photo').value = ''; show(photoURL); }
       $('msg').textContent = 'Kaydedildi.';
     } catch (e) { console.warn(e); $('msg').textContent = 'Kaydedilemedi.'; }
+    finally { $('save').disabled = false; }
   };
 });
 $('logout').onclick = () => { if (confirm('Çıkış yapmak istediğine emin misin?')) signOut(auth); };
